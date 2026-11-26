@@ -1,163 +1,255 @@
 "use strict";
 
-const encryption = document.querySelector(".encryption");
-const direction = document.querySelector(".encryption_toggle");
-const typeButtons = document.querySelectorAll(".encryption_toggle-label-btn--text");
-const status = document.querySelector(".encryption_status");
-let fileMode = false;
-let mode;
-let busy = false;
+const form = document.querySelector(".editor");
+const operation = document.querySelectorAll('input[name="operation"]');
+const kinds = document.querySelectorAll('input[name="kind"]');
+const get = id => document.getElementById(id);
+const stepLabel = get("step-label");
+const title = get("step-title");
+const hint = get("step-hint");
+const message = get("message");
+const attachment = get("attachment");
+const upload = attachment.closest(".upload");
+const uploadPreview = get("upload-preview");
+const next = get("next");
+const back = get("back");
+const download = get("download");
+const copy = get("copy");
+const resultText = get("result-text");
+const status = get("status");
+const canDrop = matchMedia("(hover: hover) and (pointer: fine)");
 
-function showMode() {
-  const operation = direction.checked ? "decipher" : "encrypt";
-  mode = fileMode ? operation + "-file" : operation;
-  encryption.className = "encryption encryption--" + mode;
-  for (const button of typeButtons) button.textContent = fileMode ? "файл" : "текст";
-  status.textContent = "";
+const state = {
+  operation: "hide",
+  kind: "text",
+  step: "secret",
+  secret: null,
+  cover: null,
+  result: null,
+  previewUrl: null,
+  resultUrl: null,
+  busy: false,
+};
+
+if (new URLSearchParams(location.search).get("mode") === "extract") {
+  document.querySelector('input[name="operation"][value="extract"]').checked = true;
 }
 
-direction.addEventListener("change", () => {
-  fileMode = false;
-  showMode();
-});
-for (const button of typeButtons) {
-  button.addEventListener("click", () => {
-    fileMode = !fileMode;
-    showMode();
-  });
+function report(text = "", error = false) {
+  status.textContent = text;
+  status.hidden = !text;
+  status.toggleAttribute("data-error", error);
 }
-showMode();
+
+function releaseUrl(key) {
+  if (state[key]) URL.revokeObjectURL(state[key]);
+  state[key] = null;
+}
+
+function reset() {
+  releaseUrl("previewUrl");
+  releaseUrl("resultUrl");
+  state.operation = Array.from(operation).find(input => input.checked).value;
+  state.kind = Array.from(kinds).find(input => input.checked).value;
+  state.step = state.operation === "hide" ? "secret" : "cover";
+  state.secret = state.cover = state.result = null;
+  attachment.value = resultText.value = "";
+  report();
+  render();
+}
+
+function showAttachment(image) {
+  const chosen = state[image ? "cover" : "secret"];
+  const showPreview = image && Boolean(chosen);
+  releaseUrl("previewUrl");
+  uploadPreview.hidden = !showPreview;
+  get("upload-icon").closest("svg").hidden = showPreview;
+  if (showPreview) {
+    state.previewUrl = URL.createObjectURL(chosen);
+    uploadPreview.src = state.previewUrl;
+  } else {
+    uploadPreview.removeAttribute("src");
+  }
+  get("upload-icon").setAttribute("href", image ? "#icon-image" : "#icon-file");
+  get("upload-label").textContent = chosen?.name ?? (image ? "Прикрепить картинку" : "Прикрепить файл");
+  get("upload-detail").textContent = chosen ? "Нажмите, чтобы заменить" :
+    canDrop.matches ? "или перетащите сюда" : image ? "Из галереи или файлов" : "С вашего устройства";
+  attachment.accept = image ? "image/*" : "";
+}
+
+function render() {
+  const hiding = state.operation === "hide";
+  get("intro-description").textContent = hiding
+    ? "Спрячьте текст или файл в картинке и извлеките его прямо в браузере."
+    : "Откройте послание, которое спрятали для вас."
+  const file = state.kind === "file";
+  const secretStep = state.step === "secret";
+  const imageStep = state.step === "cover";
+  const done = state.step === "result";
+  const textStep = secretStep && !file;
+  const imageResult = done && hiding;
+  const textResult = done && !hiding && !file;
+  const step = secretStep || (!hiding && imageStep) ? 1 : 2;
+
+  stepLabel.textContent = done ? "Готово" : `Шаг ${step} из 2`;
+  stepLabel.parentElement.dataset.active = done ? 2 : step;
+  get("text-pane").hidden = !textStep;
+  get("upload-pane").hidden = !imageStep && (!secretStep || !file);
+  get("result-pane").hidden = !done;
+  get("result-file").hidden = !done || textResult;
+  resultText.hidden = !textResult;
+  next.hidden = done;
+  back.hidden = secretStep || (!hiding && imageStep);
+  back.textContent = done && !hiding ? "Другая картинка" : "Назад";
+  copy.hidden = !textResult;
+  download.hidden = !done || textResult;
+
+  if (secretStep) {
+    title.textContent = file ? "Какой файл спрячем?" : "Что спрячем?";
+    hint.textContent = file ? "Выберите файл, который нужно скрыть." : "Введите текст, который будет скрыт в изображении.";
+    next.querySelector("span").textContent = "Далее";
+    if (file) showAttachment(false);
+  } else if (imageStep) {
+    title.textContent = hiding ? "Куда спрячем?" : file ? "Извлечь файл" : "Расшифровать послание";
+    hint.textContent = hiding ? "Прикрепите картинку, в которую нужно встроить данные." :
+      file ? "Прикрепите картинку со скрытым файлом." : "Прикрепите картинку с посланием.";
+    next.querySelector("span").textContent = hiding ? "Спрятать" : file ? "Извлечь файл" : "Расшифровать";
+    showAttachment(true);
+  } else {
+    title.textContent = imageResult ? "Секрет спрятан" : textResult ? "Послание расшифровано" : "Файл извлечён";
+    hint.textContent = imageResult ? "Скачайте картинку и передайте её как файл." :
+      textResult ? "Послание можно скопировать." : "Скачайте файл с исходным именем.";
+    if (textResult) {
+      resultText.value = state.result.text;
+    } else {
+      get("result-filename").textContent = state.result.filename;
+      const preview = get("result-preview");
+      get("result-icon").hidden = imageResult;
+      preview.hidden = !imageResult;
+      if (imageResult) preview.src = state.resultUrl;
+      else preview.removeAttribute("src");
+      download.href = state.resultUrl;
+      download.download = state.result.filename;
+    }
+  }
+}
 
 function setBusy(value) {
-  busy = value;
-  for (const control of [direction, ...typeButtons, ...encryption.querySelectorAll("form button, form input")]) {
-    control.disabled = value;
+  state.busy = value;
+  form.setAttribute("aria-busy", value);
+  for (const control of [...operation, ...kinds, attachment, back, next]) control.disabled = value;
+}
+
+function choose(file) {
+  if (state.busy) return;
+  const image = state.step === "cover";
+  state[image ? "cover" : "secret"] = file ?? null;
+  report();
+  showAttachment(image);
+}
+
+function focusStep() {
+  title.tabIndex = -1;
+  title.focus({preventScroll: true});
+}
+
+for (const control of [...operation, ...kinds]) control.addEventListener("change", reset);
+message.addEventListener("input", () => {
+  if (status.hasAttribute("data-error")) report();
+});
+attachment.addEventListener("change", () => {
+  choose(attachment.files[0]);
+  attachment.value = "";
+});
+
+upload.addEventListener("dragover", event => {
+  event.preventDefault();
+  if (!state.busy) upload.dataset.dragging = "";
+});
+upload.addEventListener("dragleave", event => {
+  if (!upload.contains(event.relatedTarget)) delete upload.dataset.dragging;
+});
+upload.addEventListener("drop", event => {
+  event.preventDefault();
+  delete upload.dataset.dragging;
+  if (event.dataTransfer.files[0]) choose(event.dataTransfer.files[0]);
+});
+
+back.addEventListener("click", () => {
+  if (state.step === "result") {
+    state.step = "cover";
+    releaseUrl("resultUrl");
+    state.result = null;
+    if (state.operation === "extract") state.cover = null;
+  } else {
+    state.step = "secret";
   }
-}
+  report();
+  render();
+  focusStep();
+});
 
-function download(bytes, filename) {
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(new Blob([bytes], {type: "application/octet-stream"}));
-  link.href = url;
-  link.download = filename.replace(/[\/\\\u0000-\u001f\u007f]/g, "_") || "извлечённый-файл";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (state.busy || state.step === "result") return;
+  report();
 
-function configureForm(formMode) {
-  const form = document.querySelector(".encryption_form--" + formMode);
-  const fileInput = form.querySelector("#secret-file");
-  const cover = form.querySelector(".encryption_form-picture-input[accept]");
-  const text = form.querySelector(".encryption_form-text-input");
-  const preview = form.querySelector(".encryption_form-downloaded-pic");
-  const result = form.querySelector(".encryption_form-download");
-  const encrypt = formMode.startsWith("encrypt");
-  const downloadClass = encrypt ? "encryption_form--downloaded-pic" : "encryption_form--downloaded-pic1";
-  let previewUrl;
-  let resultUrl;
+  if (state.step === "secret") {
+    if (state.kind === "text") state.secret = message.value;
+    if (!state.secret) {
+      report(state.kind === "text" ? "Введите сообщение." : "Прикрепите файл.", true);
+      (state.kind === "text" ? message : attachment).focus();
+      return;
+    }
+    state.step = "cover";
+    render();
+    focusStep();
+    return;
+  }
 
-  cover.addEventListener("change", () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const selected = cover.files[0];
-    if (selected) {
-      previewUrl = URL.createObjectURL(selected);
-      preview.src = previewUrl;
+  if (!state.cover) {
+    report("Прикрепите картинку.", true);
+    attachment.focus();
+    return;
+  }
+
+  setBusy(true);
+  report("Обрабатываем картинку…");
+  try {
+    if (state.operation === "hide") {
+      const {blob, converted} = await steganography.hide(state.cover, state.secret);
+      const extension = blob.type === "image/jpeg" ? "jpg" : "png";
+      const base = state.cover.name.replace(/\.[^.]+$/, "") || "изображение";
+      state.result = {filename: `${base}-cryptopic.${extension}`};
+      state.resultUrl = URL.createObjectURL(blob);
+      report(converted ? "Картинка сохранена в PNG для сохранности скрытых данных." : "");
+    } else if (state.kind === "file") {
+      const {bytes, filename} = await steganography.extract(state.cover, true);
+      state.result = {filename: filename.replace(/[\/\\\u0000-\u001f\u007f]/g, "_") || "извлечённый-файл"};
+      state.resultUrl = URL.createObjectURL(new Blob([bytes], {type: "application/octet-stream"}));
+      report();
     } else {
-      previewUrl = undefined;
-      preview.removeAttribute("src");
+      state.result = {text: await steganography.extract(state.cover, false)};
+      report();
     }
-    form.classList.toggle(downloadClass, Boolean(selected));
-    status.textContent = "";
-  });
-
-  fileInput?.addEventListener("change", () => {
-    form.classList.toggle("encryption_form--downloaded-file", Boolean(fileInput.files[0]));
-    status.textContent = "";
-  });
-
-  form.querySelector(".encryption_form-btn--back").addEventListener("click", () => {
-    form.dataset.stepCount = Math.max(1, Number(form.dataset.stepCount) - 1);
-    status.textContent = "";
-  });
-
-  async function advance() {
-    if (busy || mode !== formMode) return;
-    const step = Number(form.dataset.stepCount);
-    status.textContent = "";
-
-    if (encrypt && step === 1) {
-      if (fileInput ? !fileInput.files[0] : !text.value) {
-        status.textContent = fileInput ? "Выберите файл." : "Введите сообщение.";
-        return;
-      }
-      form.dataset.stepCount = 2;
-      return;
-    }
-    if ((encrypt && step !== 2) || (!encrypt && step !== 1)) return;
-
-    const picture = cover.files[0];
-    if (!picture) {
-      status.textContent = "Выберите изображение.";
-      return;
-    }
-
-    setBusy(true);
-    status.textContent = "Обработка изображения…";
-    try {
-      if (encrypt) {
-        const secret = fileInput ? fileInput.files[0] : text.value;
-        const {blob, converted} = await steganography.hide(picture, secret);
-        if (resultUrl) URL.revokeObjectURL(resultUrl);
-        resultUrl = URL.createObjectURL(blob);
-        const extension = blob.type === "image/jpeg" ? "jpg" : "png";
-        result.href = resultUrl;
-        result.download = picture.name.replace(/\.[^.]+$/, "") + "-cryptopic." + extension;
-        result.title = "Скачать изображение";
-        result.querySelector("img").src = resultUrl;
-        form.dataset.stepCount = 3;
-        status.textContent = converted ? "Изображение сохранено в PNG. Нажмите на него, чтобы скачать." : "";
-      } else {
-        const extracted = await steganography.extract(picture, formMode === "decipher-file");
-        if (formMode === "decipher-file") {
-          download(extracted.bytes, extracted.filename);
-          status.textContent = "Файл извлечён.";
-        } else {
-          text.value = extracted;
-          form.dataset.stepCount = 2;
-          status.textContent = "";
-        }
-      }
-    } catch (error) {
-      status.textContent = error instanceof Error ? error.message : "Не удалось обработать изображение.";
-    } finally {
-      setBusy(false);
-    }
+    state.step = "result";
+    render();
+    focusStep();
+  } catch (error) {
+    report(error instanceof Error ? error.message : "Не удалось обработать картинку.", true);
+  } finally {
+    setBusy(false);
   }
+});
 
-  form.querySelector(".encryption_form-btn--next").addEventListener("click", advance);
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    advance();
-  });
-}
-
-for (const formMode of ["encrypt", "encrypt-file", "decipher", "decipher-file"]) {
-  configureForm(formMode);
-}
-
-for (const section of document.querySelectorAll(".info_how")) {
-  const icons = section.querySelectorAll(".info_how-scheme-icon");
-  const descriptions = section.querySelectorAll(".info_how-text");
-  for (const icon of icons) {
-    icon.addEventListener("click", () => {
-      for (const item of icons) {
-        item.classList.toggle("info_how-scheme-icon--active", item === icon);
-      }
-      for (const description of descriptions) {
-        description.classList.toggle("info_how-text--active", description.dataset.count === icon.dataset.count);
-      }
-    });
+copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(resultText.value);
+    report("Послание скопировано.");
+  } catch {
+    resultText.select();
+    report("Текст выделен. Скопируйте его через меню браузера.");
   }
-}
+});
+
+reset();
